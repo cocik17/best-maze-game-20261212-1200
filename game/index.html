@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Labyrinth — 36 mazes, 6 biomes, one way out</title>
+<style>
+  html,body{margin:0;padding:0;background:#070a14;height:100%;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center;font-family:Verdana,Geneva,sans-serif}
+  #stage{position:relative;line-height:0}
+  canvas{width:min(100vw,160vh);height:auto;display:block;border-radius:10px;
+    box-shadow:0 24px 80px rgba(0,0,0,.75),0 0 0 2px #26314f}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="1280" height="800"></canvas></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
