@@ -1,5 +1,5 @@
 // render.js — canvas drawing: maze, lantern glow, HUD panel, minimap, screens.
-import { BIOMES, TOTAL_LEVELS, VIEW_H, VIEW_W } from './config.js';
+import { BIOMES, TOTAL_LEVELS, VIEW_H, VIEW_W, levelSpec } from './config.js';
 import { exploredPercent, isExplored } from './world.js';
 
 export const MAZE_BOX = { x: 22, y: 22, w: 884, h: 756 };
@@ -50,7 +50,7 @@ export function drawGame(ctx, run, campaign, now) {
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.save();
   if (run.shake > 0) {
-    const s = run.shake * 14;
+    const s = run.shake * 26;   // hits and blasts thump; dash only trembles
     ctx.translate((Math.random() - 0.5) * s, (Math.random() - 0.5) * s);
   }
   drawMaze(ctx, run, now);
@@ -94,8 +94,11 @@ function drawMaze(ctx, run, now) {
   for (const c of run.cracked) if (!c.broken) drawCracked(ctx, ox, oy, cs, c);
   for (const key of run.keys) if (!key.taken) drawKey(ctx, ox, oy, cs, key, now);
   for (const door of run.doors) if (!door.open) drawDoor(ctx, ox, oy, cs, door, now);
+  for (const s of run.sentries) drawSentryGaze(ctx, ox, oy, cs, s, now);
   drawWalls(ctx, run, ox, oy, cs);
   for (const w of run.wardens) drawWarden(ctx, ox, oy, cs, w, now);
+  for (const s of run.sentries) drawSentry(ctx, ox, oy, cs, s, now);
+  for (const bolt of run.bolts) drawBolt(ctx, ox, oy, cs, bolt, now);
   drawPlayer(ctx, run, ox, oy, cs, now);
   for (const pt of run.particles) {
     ctx.globalAlpha = Math.max(0, Math.min(1, pt.life * 1.6));
@@ -278,6 +281,73 @@ function drawWarden(ctx, ox, oy, cs, w, now) {
   if (w.alert) text(ctx, '!', cx, cy - r * 1.55, Math.max(17, cs * 0.5), '#ffd166', 'center');
 }
 
+// The sentry's watched corridor: a red wash four cells deep, brighter and
+// pulsing the moment it locks onto the lantern-bearer.
+function drawSentryGaze(ctx, ox, oy, cs, s, now) {
+  const cx = ox + (s.px + 0.5) * cs, cy = oy + (s.py + 0.5) * cs;
+  const reach = cs * 4.4, spread = cs * 0.52;
+  const px = -s.dy, py = s.dx;
+  const grad = ctx.createLinearGradient(cx, cy, cx + s.dx * reach, cy + s.dy * reach);
+  const heat = s.alert ? 0.34 + 0.14 * Math.sin(now * 9) : 0.15;
+  grad.addColorStop(0, 'rgba(255,60,80,' + heat + ')');
+  grad.addColorStop(1, 'rgba(255,60,80,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + s.dx * reach + px * spread, cy + s.dy * reach + py * spread);
+  ctx.lineTo(cx + s.dx * reach - px * spread, cy + s.dy * reach - py * spread);
+  ctx.closePath(); ctx.fill();
+}
+
+// Crimson and angular where the warden is purple and hooded: a plated diamond
+// with one white eye that stares down its corridor. Readable at thumbnail size.
+function drawSentry(ctx, ox, oy, cs, s, now) {
+  const cx = ox + (s.px + 0.5) * cs;
+  const cy = oy + (s.py + 0.5) * cs + Math.sin(now * 3 + s.phase) * cs * 0.03;
+  const r = cs * 0.38;
+  ctx.fillStyle = s.alert ? '#7a1020' : '#4d0f1c';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r * 1.12);
+  ctx.lineTo(cx + r, cy - r * 0.25);
+  ctx.lineTo(cx + r * 0.72, cy + r * 1.05);
+  ctx.lineTo(cx - r * 0.72, cy + r * 1.05);
+  ctx.lineTo(cx - r, cy - r * 0.25);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = s.alert ? '#ffd166' : '#ff4d6d';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // Shoulder plates + crest, so the silhouette never reads as a warden.
+  ctx.fillStyle = '#ff7847';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + side * r * 0.95, cy - r * 0.3);
+    ctx.lineTo(cx + side * r * 1.28, cy + r * 0.28);
+    ctx.lineTo(cx + side * r * 0.68, cy + r * 0.34);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r * 1.5); ctx.lineTo(cx + r * 0.2, cy - r * 1.02);
+  ctx.lineTo(cx - r * 0.2, cy - r * 1.02); ctx.closePath(); ctx.fill();
+  // The eye tracks its facing; it flares gold on lock-on.
+  const ex = cx + s.dx * r * 0.3, ey = cy - r * 0.18 + s.dy * r * 0.3;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(ex, ey, r * 0.34, 0, 6.29); ctx.fill();
+  ctx.fillStyle = s.alert ? '#ffb020' : '#c9184a';
+  ctx.beginPath(); ctx.arc(ex + s.dx * r * 0.1, ey + s.dy * r * 0.1, r * 0.18, 0, 6.29); ctx.fill();
+  if (s.alert) text(ctx, '!', cx, cy - r * 1.95, Math.max(18, cs * 0.54), '#ffd166', 'center');
+}
+
+function drawBolt(ctx, ox, oy, cs, bolt, now) {
+  const cx = ox + bolt.x * cs, cy = oy + bolt.y * cs;
+  const glow = ctx.createRadialGradient(cx, cy, 1, cx, cy, cs * 0.55);
+  glow.addColorStop(0, 'rgba(255,209,102,0.95)');
+  glow.addColorStop(1, 'rgba(255,120,71,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - cs * 0.55, cy - cs * 0.55, cs * 1.1, cs * 1.1);
+  ctx.fillStyle = '#fff6d8';
+  ctx.beginPath(); ctx.arc(cx, cy, Math.max(3.5, cs * 0.13), 0, 6.29); ctx.fill();
+}
+
 function drawPlayer(ctx, run, ox, oy, cs, now) {
   const p = run.player;
   const cx = ox + (p.px + 0.5) * cs;
@@ -327,14 +397,14 @@ function drawPlayer(ctx, run, ox, oy, cs, now) {
 function drawBanner(ctx, run) {
   const alpha = Math.min(1, run.bannerTimer / 0.5);
   ctx.globalAlpha = alpha;
-  const w = 560, x = MAZE_BOX.x + 18, y = 34;
-  ctx.fillStyle = 'rgba(7,10,22,0.88)';
-  roundRect(ctx, x, y, w, 86, 14); ctx.fill();
+  const w = 648, x = MAZE_BOX.x + 18, y = 30;
+  ctx.fillStyle = 'rgba(7,10,22,0.9)';
+  roundRect(ctx, x, y, w, 98, 14); ctx.fill();
   ctx.strokeStyle = run.biome.accent;
-  ctx.lineWidth = 2.5;
-  roundRect(ctx, x, y, w, 86, 14); ctx.stroke();
-  text(ctx, run.banner.title, x + w / 2, y + 30, 29, '#ffffff', 'center');
-  text(ctx, run.banner.sub, x + w / 2, y + 63, 19, '#c9d6ff', 'center', 'normal');
+  ctx.lineWidth = 3;
+  roundRect(ctx, x, y, w, 98, 14); ctx.stroke();
+  text(ctx, run.banner.title, x + w / 2, y + 34, 33, '#ffffff', 'center');
+  text(ctx, run.banner.sub, x + w / 2, y + 72, 21, '#c9d6ff', 'center', 'normal');
   ctx.globalAlpha = 1;
 }
 
@@ -370,18 +440,18 @@ function drawPanel(ctx, run, campaign, now) {
     ['🚪 Doors open', run.doors.filter((d) => d.open).length + ' / ' + run.doors.length],
     ['💎 Gems', run.gemsGot + ' / ' + run.gems.length],
     ['💣 Bombs (B)', String(run.bombs)],
-    ['👁 Wardens', String(run.wardens.length)],
+    ['👁 Wardens · 🔺 Sentries', run.wardens.length + ' · ' + run.sentries.length],
     ['👣 Steps · wrong turns', run.steps + ' · ' + run.wrongTurns],
   ];
   rows.forEach(([label, value], i) => {
-    const y = PANEL.y + 248 + i * 33;
-    text(ctx, label, x, y, 19, '#c9d6ff', 'left', 'normal');
-    text(ctx, value, x + w, y, 21, '#ffffff', 'right');
+    const y = PANEL.y + 246 + i * 34;
+    text(ctx, label, x, y, 20, '#c9d6ff', 'left', 'normal');
+    text(ctx, value, x + w, y, 23, '#ffffff', 'right');
   });
   if (run.keysHeld.length) {
-    text(ctx, 'Holding: ' + run.keysHeld.join(', ') + ' key', x, PANEL.y + 248 + rows.length * 33, 17, '#ffe28a', 'left');
+    text(ctx, 'Holding: ' + run.keysHeld.join(', ') + ' key', x, PANEL.y + 246 + rows.length * 34, 18, '#ffe28a', 'left');
   }
-  drawMinimap(ctx, run, x, PANEL.y + 470, w, 150);
+  drawMinimap(ctx, run, x, PANEL.y + 478, w, 142);
   text(ctx, 'MAP ' + exploredPercent(run) + '% explored — fills as you walk',
     x, PANEL.y + 640, 16, '#8fa3cc', 'left', 'normal');
   drawCampaignDots(ctx, run, campaign, x, PANEL.y + 668, w);
@@ -441,7 +511,7 @@ function drawCampaignDots(ctx, run, campaign, x, y, w) {
 
 function drawResult(ctx, run, campaign) {
   const r = run.result;
-  ctx.fillStyle = 'rgba(4,6,14,0.72)';
+  ctx.fillStyle = 'rgba(4,6,14,0.52)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const w = 620, h = 508, x = (VIEW_W - w) / 2, y = (VIEW_H - h) / 2;
   ctx.fillStyle = 'rgba(10,14,28,0.97)';
@@ -461,6 +531,7 @@ function drawResult(ctx, run, campaign) {
     ['Time', r.timeUsed + 's  (par ' + run.spec.parTime + 's)'],
     ['Steps · wrong turns', run.steps + ' · ' + run.wrongTurns],
     ['Gems · keys', run.gemsGot + '/' + run.gems.length + ' · ' + run.keysGot + '/' + run.keys.length],
+    ['Wardens · sentries dodged', run.wardens.length + ' · ' + run.sentries.length],
     ['Clear bonus', '+' + r.clearBonus],
     ['Time bonus', '+' + r.timeBonus],
     ['Hearts bonus', '+' + r.heartBonus],
@@ -494,8 +565,8 @@ export function drawAtlas(ctx, campaign, selected, now) {
   ctx.fillStyle = '#070a14';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   text(ctx, 'LANTERN LABYRINTH', VIEW_W / 2, 52, 46, '#ffe28a', 'center');
-  text(ctx, '36 mazes · 6 biomes · keys, wardens, spike traps and one glowing EXIT per maze',
-    VIEW_W / 2, 92, 20, '#c9d6ff', 'center', 'normal');
+  text(ctx, '36 mazes · 6 biomes · keys, wardens, sentries, spike traps, one glowing EXIT',
+    VIEW_W / 2, 92, 21, '#c9d6ff', 'center', 'normal');
   const totalStars = campaign.stars.reduce((a, s) => a + s, 0);
   text(ctx, 'Campaign score ' + campaign.score.toLocaleString('en-US') +
     '   ·   ★ ' + totalStars + ' / 108   ·   unlocked to level ' + campaign.unlocked,
@@ -512,11 +583,17 @@ export function drawAtlas(ctx, campaign, selected, now) {
       ctx.strokeStyle = n === selected ? '#ffe28a' : locked ? '#26314f' : biome.accent;
       ctx.lineWidth = n === selected ? 4 : 2.5;
       roundRect(ctx, x, y, 126, 72, 12); ctx.stroke();
-      text(ctx, locked ? '🔒 ' + n : 'LEVEL ' + n, x + 63, y + 26, 21,
+      text(ctx, locked ? '🔒 ' + n : 'LEVEL ' + n, x + 63, y + 20, 21,
         locked ? '#5a6a8f' : '#ffffff', 'center');
       const stars = campaign.stars[n - 1] || 0;
       text(ctx, locked ? 'locked' : '★'.repeat(stars) + '☆'.repeat(3 - stars),
-        x + 63, y + 54, 20, stars ? '#ffd166' : '#5a6a8f', 'center');
+        x + 63, y + 44, 19, stars ? '#ffd166' : '#5a6a8f', 'center');
+      // What waits inside, on the tile itself: keys, wardens, sentries.
+      if (!locked) {
+        const spec = levelSpec(n);
+        text(ctx, '🔑' + spec.doors + '  👁' + spec.wardens + '  🔺' + spec.sentries,
+          x + 63, y + 64, 15, '#9fb4dd', 'center', 'normal');
+      }
     }
   });
   text(ctx, 'Click a level or use ← → then ENTER · WASD move · Shift dash · B bomb · H compass',

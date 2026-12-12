@@ -71,6 +71,7 @@ const input = createInput(canvas, {
     if (code === 'KeyB') useBomb(run);
     if (code === 'KeyH') useHint(run);
     if (code === 'KeyR') startLevel(run.spec.n);
+    if (code === 'KeyL') { mode = 'atlas'; selected = run.spec.n; }
   },
   onClick(x, y) {
     if (mode === 'atlas') {
@@ -124,7 +125,15 @@ function stageShot(name) {
     run.hintPath = run.solution.slice(Math.floor(run.solution.length * 0.46),
       Math.floor(run.solution.length * 0.46) + 9);
     run.hintTimer = 99;
-    showBanner(run, 'LEVEL 14 — FROST VAULT', '3 keys · 3 wardens · reach the glowing EXIT');
+    // Park a sentry in plain sight below the player, gaze sweeping its lane,
+    // so the cover shows both enemy families at once.
+    if (run.sentries[0]) {
+      const s = run.sentries[0];
+      s.x = run.player.x; s.y = Math.min(run.maze.rows - 1, run.player.y + 2);
+      s.px = s.x; s.py = s.y; s.tx = s.x; s.ty = s.y;
+      s.dx = 1; s.dy = 0; s.alert = true; s.seesPlayer = true;
+    }
+    showBanner(run, 'LEVEL 14 — FROST VAULT', '3 keys · 3 wardens · 2 sentries · reach the EXIT');
     run.bannerTimer = 99;
   } else if (name === 'play') {
     stageRun(23, 0.58);
@@ -136,7 +145,14 @@ function stageShot(name) {
       run.wardens[0].px = run.wardens[0].x; run.wardens[0].py = run.wardens[0].y;
       run.wardens[0].alert = true;
     }
-    showBanner(run, 'A WARDEN HAS YOUR SCENT!', 'Wrong turns cost hearts — dash with Shift');
+    if (run.sentries[0]) {
+      const s = run.sentries[0];
+      s.x = Math.max(0, run.player.x - 3); s.y = run.player.y;
+      s.px = s.x; s.py = s.y; s.tx = s.x; s.ty = s.y;
+      s.dx = 1; s.dy = 0; s.alert = true; s.seesPlayer = true;
+      run.bolts.push({ x: s.x + 1.6, y: s.y + 0.5, vx: 7.5, vy: 0, life: 0.4 });
+    }
+    showBanner(run, 'SENTRY BOLT INCOMING!', 'Wardens chase · sentries shoot straight — dash!');
     run.bannerTimer = 99;
   } else if (name === 'end') {
     stageRun(8, 0.97);

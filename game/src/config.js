@@ -35,7 +35,10 @@ export function levelSpec(n) {
   return {
     n, biome, step, cols, rows,
     doors: Math.min(1 + Math.floor((n - 1) / 6), 4),    // 1 colored key+door, up to 4
-    wardens: Math.min(Math.floor(n / 4), 6),            // patrolling guards
+    wardens: Math.min(Math.floor(n / 4), 5),            // hooded chasers, purple
+    // Crimson sentries join from level 7: straight-line patrols that watch a
+    // corridor and fire a bolt down it when the lantern crosses their gaze.
+    sentries: n < 7 ? 0 : Math.min(1 + Math.floor((n - 7) / 6), 4),
     traps: 2 + Math.floor(n / 3),                       // spike traps
     gems: 6 + Math.floor(n / 2),
     bombs: 1 + Math.floor(n / 12),
@@ -47,7 +50,7 @@ export function levelSpec(n) {
 }
 
 export const SCORE = {
-  gem: 100, key: 250, door: 300, trapHit: -150, wardenHit: -300,
+  gem: 100, key: 250, door: 300, trapHit: -150, wardenHit: -300, sentryHit: -250,
   hint: -150, bombWall: 200, levelClear: 1000, secondLeft: 15, heartLeft: 250,
 };
 

@@ -40,6 +40,9 @@ export const sfx = {
   door() { tone(220, 0.35, 'sawtooth', 0.04, 440); tone(880, 0.25, 'sine', 0.05, null, 0.18); },
   trap() { tone(300, 0.22, 'sawtooth', 0.09, 70); },
   warden() { tone(140, 0.4, 'sawtooth', 0.1, 55); tone(98, 0.5, 'square', 0.06, 49, 0.08); },
+  // Sentry alarm is a bright two-note klaxon; its bolt zips downward.
+  sentry() { tone(1180, 0.12, 'square', 0.05); tone(880, 0.16, 'square', 0.05, null, 0.1); },
+  bolt() { tone(1560, 0.2, 'sawtooth', 0.045, 420); },
   bomb() { tone(70, 0.5, 'sine', 0.16, 32); tone(400, 0.18, 'square', 0.05, 60); },
   hint() { tone(1046, 0.18, 'sine', 0.05); tone(1568, 0.24, 'sine', 0.04, null, 0.1); },
   dash() { tone(500, 0.14, 'triangle', 0.04, 900); },

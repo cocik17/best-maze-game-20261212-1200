@@ -1,6 +1,7 @@
-// main.ts — hand the entry in: copy game/ + screenshots/ to /output and
-// write dossier.json with the kit library. MAKEFUN_OUTPUT_DIR stands in
-// for /output outside the grader.
+// main.ts — packaging step for the v2 entry (wardens + sentries): mirror the
+// playable game and its four screenshots into the output folder, then let the
+// kit library describe them in dossier.json. MAKEFUN_OUTPUT_DIR lets the same
+// script run locally where /output does not exist.
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -23,5 +24,5 @@ const dossier = buildDossier(outDir, {
   game_max_bytes: 50331648,
 });
 writeFileSync(join(outDir, 'dossier.json'), dossier);
-console.log('Lantern Labyrinth: game + screenshots copied, dossier.json written (' +
-  dossier.length + ' bytes)');
+console.log('Lantern Labyrinth v2 packaged: game + 4 screenshots in place, ' +
+  'dossier.json is ' + dossier.length + ' bytes');

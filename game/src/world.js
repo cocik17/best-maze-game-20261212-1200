@@ -19,7 +19,8 @@ export function createRun(levelNumber, campaign) {
               moving: false, face: 1, stepPhase: 0 },
     hearts: 3, score: campaign.score, levelScore: 0,
     timeLeft: spec.timeLimit, timeUsed: 0, steps: 0, wrongTurns: 0,
-    keysHeld: [], keys: [], doors: [], traps: [], gems: [], wardens: [], cracked: [],
+    keysHeld: [], keys: [], doors: [], traps: [], gems: [], wardens: [], sentries: [],
+    bolts: [], cracked: [], sentryWarned: false,
     bombs: spec.bombs, gemsGot: 0, keysGot: 0,
     explored: new Set(), particles: [], floaters: [], hintPath: null, hintTimer: 0,
     banner: null, bannerTimer: 0, shake: 0, flash: null, flashTimer: 0,
@@ -30,7 +31,8 @@ export function createRun(levelNumber, campaign) {
   placeScatter(run, rand);
   revealAround(run, start.x, start.y);
   showBanner(run, 'LEVEL ' + spec.n + ' — ' + run.biome.name.toUpperCase(),
-    'Find ' + spec.doors + ' key' + (spec.doors > 1 ? 's' : '') + ', reach the EXIT before time runs out');
+    spec.doors + ' keys · ' + spec.wardens + ' wardens' +
+    (spec.sentries ? ' · ' + spec.sentries + ' sentries' : '') + ' · reach the EXIT');
   return run;
 }
 
@@ -115,6 +117,35 @@ function placeScatter(run, rand) {
     x: c.x, y: c.y, px: c.x, py: c.y, tx: c.x, ty: c.y, moving: false,
     timer: 0.3 + i * 0.17, phase: rand() * 6.28, alert: false,
   }));
+  // Sentries are the second enemy family: crimson, armoured, and tied to one
+  // straight corridor. Each picks the longest open axis from its post, walks
+  // it end to end, and watches straight ahead — cross the gaze, eat a bolt.
+  run.sentries = take(run.spec.sentries, 8).map((c, i) => {
+    const axes = [
+      { dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 },
+    ].map((d) => ({ ...d, len: corridorLength(run, c.x, c.y, d.dx, d.dy) }))
+      .sort((a, b) => b.len - a.len);
+    const axis = axes[0] && axes[0].len > 0 ? axes[0] : { dx: 1, dy: 0, len: 0 };
+    return {
+      x: c.x, y: c.y, px: c.x, py: c.y, tx: c.x, ty: c.y, moving: false,
+      homeX: c.x, homeY: c.y, dx: axis.dx, dy: axis.dy, range: Math.min(3, axis.len),
+      travelled: 0, timer: 0.5 + i * 0.31, cooldown: 0, phase: rand() * 6.28,
+      alert: false, seesPlayer: false,
+    };
+  });
+}
+
+// How many open cells run in one direction before a wall, door or rubble.
+function corridorLength(run, x, y, dx, dy) {
+  const dirName = dx === 1 ? 'east' : dx === -1 ? 'west' : dy === 1 ? 'south' : 'north';
+  let len = 0, cx = x, cy = y;
+  while (len < 6 && !run.maze.cells[cy][cx].walls[dirName]) {
+    cx += dx; cy += dy;
+    if (cx < 0 || cy < 0 || cx >= run.maze.cols || cy >= run.maze.rows) break;
+    if (isBlocked(run, cx, cy)) break;
+    len++;
+  }
+  return len;
 }
 
 function routeStillSolvable(run, cracked) {
@@ -246,9 +277,15 @@ function hurt(run, cause) {
   run.flashTimer = 0.25;
   if (cause === 'trap') { sfx.trap(); addScore(run, SCORE.trapHit, run.player.x, run.player.y, 'Spikes ' + SCORE.trapHit); }
   if (cause === 'warden') { sfx.warden(); addScore(run, SCORE.wardenHit, run.player.x, run.player.y, 'Caught ' + SCORE.wardenHit); }
-  burst(run, run.player.px + 0.5, run.player.py + 0.5, '#ff5577', 18);
-  if (run.hearts <= 0) endRun(run, false, cause === 'warden' ? 'The wardens caught you' : 'The spikes finished you');
-  else showBanner(run, cause === 'warden' ? 'CAUGHT BY A WARDEN!' : 'SPIKE TRAP!',
+  if (cause === 'sentry') { sfx.sentry(); addScore(run, SCORE.sentryHit, run.player.x, run.player.y, 'Bolt hit ' + SCORE.sentryHit); }
+  burst(run, run.player.px + 0.5, run.player.py + 0.5, '#ff5577', 26);
+  burst(run, run.player.px + 0.5, run.player.py + 0.5, '#ffd166', 12);
+  if (run.hearts <= 0) endRun(run, false,
+    cause === 'warden' ? 'The wardens caught you'
+      : cause === 'sentry' ? 'A sentry bolt put your lantern out' : 'The spikes finished you');
+  else showBanner(run,
+    cause === 'warden' ? 'CAUGHT BY A WARDEN!'
+      : cause === 'sentry' ? 'SENTRY BOLT HIT!' : 'SPIKE TRAP!',
     run.hearts + (run.hearts === 1 ? ' heart' : ' hearts') + ' left — wrong turns cost dearly');
 }
 
@@ -353,6 +390,72 @@ function updateWardens(run, dt) {
   }
 }
 
+// A sentry sees the player only down its facing corridor, four cells deep,
+// with no wall, locked door or rubble in between.
+function sentrySees(run, s) {
+  const p = run.player;
+  const along = (p.x - s.x) * s.dx + (p.y - s.y) * s.dy;
+  const across = (p.x - s.x) * s.dy + (p.y - s.y) * s.dx;
+  if (across !== 0 || along < 1 || along > 4) return false;
+  return corridorLength(run, s.x, s.y, s.dx, s.dy) >= along;
+}
+
+function updateSentries(run, dt) {
+  const p = run.player;
+  for (const s of run.sentries) {
+    s.cooldown = Math.max(0, s.cooldown - dt);
+    s.seesPlayer = sentrySees(run, s);
+    s.alert = s.seesPlayer;
+    if (s.seesPlayer && s.cooldown <= 0) {
+      s.cooldown = 2.1;   // fair warning between bolts; dashing through works
+      sfx.bolt();
+      run.bolts.push({
+        x: s.px + 0.5 + s.dx * 0.45, y: s.py + 0.5 + s.dy * 0.45,
+        vx: s.dx * 7.5, vy: s.dy * 7.5,
+        life: (corridorLength(run, s.x, s.y, s.dx, s.dy) + 0.4) / 7.5,
+      });
+      burst(run, s.px + 0.5, s.py + 0.5, '#ff7847', 10);
+      if (!run.sentryWarned) {
+        run.sentryWarned = true;
+        showBanner(run, 'SENTRY HAS YOU IN ITS GAZE!', 'Break the line — its bolt flies straight');
+      }
+    }
+    if (s.seesPlayer) continue;              // rooted while it tracks you
+    if (moveActor(s, dt, 2.3)) s.travelled++;
+    if (!s.moving) {
+      s.timer -= dt;
+      if (s.timer <= 0) {
+        s.timer = 0.34;
+        const nx = s.x + s.dx, ny = s.y + s.dy;
+        const blockedAhead = nx < 0 || ny < 0 || nx >= run.maze.cols || ny >= run.maze.rows ||
+          corridorLength(run, s.x, s.y, s.dx, s.dy) === 0 || isBlocked(run, nx, ny);
+        if (blockedAhead || s.travelled >= s.range) {
+          s.dx = -s.dx; s.dy = -s.dy; s.travelled = 0;   // turn at the post's end
+        } else {
+          s.tx = nx; s.ty = ny; s.moving = true;
+        }
+      }
+    }
+    if (Math.abs(s.px - p.px) < 0.45 && Math.abs(s.py - p.py) < 0.45) hurt(run, 'sentry');
+  }
+  // Bolts fly straight, spark on walls, and sting on contact.
+  for (const bolt of run.bolts) {
+    bolt.x += bolt.vx * dt; bolt.y += bolt.vy * dt; bolt.life -= dt;
+    if (Math.random() < 0.85) {
+      run.particles.push({ x: bolt.x, y: bolt.y, vx: 0, vy: -0.3,
+        life: 0.32, color: '#ffb347', size: 2.6 });
+    }
+    const cellX = Math.floor(bolt.x), cellY = Math.floor(bolt.y);
+    if (cellX < 0 || cellY < 0 || cellX >= run.maze.cols || cellY >= run.maze.rows ||
+        isBlocked(run, cellX, cellY)) bolt.life = 0;
+    if (Math.abs(bolt.x - (p.px + 0.5)) < 0.42 && Math.abs(bolt.y - (p.py + 0.5)) < 0.42) {
+      bolt.life = 0;
+      hurt(run, 'sentry');
+    }
+  }
+  run.bolts = run.bolts.filter((bolt) => bolt.life > 0);
+}
+
 export function updateRun(run, dt, input) {
   run.shake = Math.max(0, run.shake - dt);
   run.flashTimer = Math.max(0, run.flashTimer - dt);
@@ -386,8 +489,15 @@ export function updateRun(run, dt, input) {
     }
   }
   p.stepPhase += dt * (p.moving ? 11 : 2);
+  if (p.moving && run.dashing) {
+    // Dash leaves a lantern-smoke trail so speed reads on screen.
+    run.particles.push({ x: p.px + 0.5, y: p.py + 0.72, vx: -p.face * 0.7, vy: 0.35,
+      life: 0.4, color: '#2ee6c8', size: 3.4 });
+    run.shake = Math.max(run.shake, 0.05);
+  }
   if (moveActor(p, dt, run.dashing ? 9.5 : 5.6)) onArrive(run);
   updateWardens(run, dt);
+  updateSentries(run, dt);
 }
 
 // Mouse: click a corridor cell and the lantern-bearer pathfinds there.

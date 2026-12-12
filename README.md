@@ -10,7 +10,10 @@ A lantern-lit maze campaign for the [best-maze-game-20261212-1200](https://make.
 bounty on make.fun. **36 mazes across 6 biomes** — Ember Caves, Verdant Hollow,
 Frost Vault, Sunken Temple, Void Observatory and Crystal Deep. Every maze is
 timed and counted: steps, wrong turns, gems, keys, doors, hearts and score all
-sit on the HUD, and the minimap fills in as you walk.
+sit on the HUD, and the minimap fills in as you walk. Two enemy families hunt
+you: purple hooded **wardens** that patrol and chase, and crimson armoured
+**sentries** (from level 7) that walk one straight corridor, watch it with a
+red gaze, and fire a bolt down the lane when you cross it.
 
 ## How to play
 
@@ -27,6 +30,7 @@ node serve.ts
 | B | Bomb a cracked wall into a shortcut |
 | H | Compass hint (shows the route, −150 score) |
 | P / Esc | Pause |
+| L | Back to the level atlas |
 | R | Restart level |
 | M | Mute |
 
@@ -36,6 +40,10 @@ node serve.ts
   each key hidden off the direct line in a side passage.
 - Spike traps cost a heart and 5 seconds. Hooded wardens patrol, then chase
   when they catch your scent; being caught knocks you back to the entrance.
+- Sentries never leave their corridor, but their red gaze reaches four cells
+  and their bolt flies straight and fast — break the line or dash through.
+  The level atlas shows keys, wardens and sentries waiting in every maze,
+  with stars and locks per level.
 - The clock always runs. Clear fast with hearts intact for 3 stars; time and
   hearts left convert to bonus score.
 - Mazes grow from 13×9 to 25×16, with more wardens (up to 6), traps, doors
