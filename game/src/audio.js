@@ -43,6 +43,11 @@ export const sfx = {
   // Sentry alarm is a bright two-note klaxon; its bolt zips downward.
   sentry() { tone(1180, 0.12, 'square', 0.05); tone(880, 0.16, 'square', 0.05, null, 0.1); },
   bolt() { tone(1560, 0.2, 'sawtooth', 0.045, 420); },
+  wraith() { tone(1320, 0.42, 'sine', 0.07, 330); tone(1760, 0.3, 'triangle', 0.04, 440, 0.08); },
+  portal() { tone(392, 0.24, 'sine', 0.06, 1568); tone(1568, 0.22, 'sine', 0.045, 784, 0.16); },
+  relic() { [784, 1046, 1318, 1568].forEach((f, i) => tone(f, 0.24, 'triangle', 0.07, null, i * 0.08)); },
+  flare() { tone(220, 0.34, 'sawtooth', 0.08, 1760); tone(1046, 0.28, 'sine', 0.06, 2093, 0.05); },
+  boss() { tone(82, 0.7, 'sawtooth', 0.12, 41); tone(123, 0.55, 'square', 0.07, 61, 0.1); },
   bomb() { tone(70, 0.5, 'sine', 0.16, 32); tone(400, 0.18, 'square', 0.05, 60); },
   hint() { tone(1046, 0.18, 'sine', 0.05); tone(1568, 0.24, 'sine', 0.04, null, 0.1); },
   dash() { tone(500, 0.14, 'triangle', 0.04, 900); },

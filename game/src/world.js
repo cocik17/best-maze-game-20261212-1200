@@ -3,9 +3,13 @@ import { BIOMES, KEY_COLORS, SCORE, levelSpec, starsFor } from './config.js';
 import { generateMaze, findPath, distanceMap, farthestCell, openNeighbours } from './maze.js';
 import { sfx } from './audio.js';
 
-export function createRun(levelNumber, campaign) {
-  const spec = levelSpec(levelNumber);
-  const seed = 1000 + levelNumber * 7919;
+export function createRun(levelNumber, campaign, options = {}) {
+  const mode = options.mode || 'campaign';
+  const effectiveLevel = mode === 'campaign'
+    ? levelNumber
+    : ((Math.max(1, levelNumber) - 1) % 72) + 1;
+  const spec = levelSpec(effectiveLevel);
+  const seed = (options.seed ?? (1000 + effectiveLevel * 7919)) >>> 0;
   const maze = generateMaze(spec.cols, spec.rows, seed, spec.loops);
   const rand = maze.rand;
   const start = { x: 0, y: spec.rows - 1 };
@@ -13,15 +17,25 @@ export function createRun(levelNumber, campaign) {
   const exit = exitInfo.cell;
   const solution = findPath(maze, start.x, start.y, exit.x, exit.y, null) || [];
 
+  const timeScale = options.timeScale || 1;
   const run = {
     spec, maze, biome: BIOMES[spec.biome], start, exit, solution,
+    mode,
+    modeLabel: options.modeLabel || 'CAMPAIGN',
+    displayLevel: options.displayLevel || spec.n,
+    floor: options.floor || spec.n,
+    seed,
     player: { x: start.x, y: start.y, px: start.x, py: start.y, tx: start.x, ty: start.y,
               moving: false, face: 1, stepPhase: 0 },
-    hearts: 3, score: campaign.score, levelScore: 0,
-    timeLeft: spec.timeLimit, timeUsed: 0, steps: 0, wrongTurns: 0,
+    hearts: 3, maxHearts: 3, score: options.score ?? campaign.score, levelScore: 0,
+    timeLimit: Math.max(35, Math.round(spec.timeLimit * timeScale)),
+    timeLeft: Math.max(35, Math.round(spec.timeLimit * timeScale)),
+    timeUsed: 0, steps: 0, wrongTurns: 0,
     keysHeld: [], keys: [], doors: [], traps: [], gems: [], wardens: [], sentries: [],
-    bolts: [], cracked: [], sentryWarned: false,
-    bombs: spec.bombs, gemsGot: 0, keysGot: 0,
+    wraiths: [], portals: [], relics: [], boss: null, bossDefeated: !spec.boss,
+    bolts: [], cracked: [], sentryWarned: false, wraithWarned: false,
+    bombs: spec.bombs, flares: spec.flares, gemsGot: 0, keysGot: 0, relicsGot: 0,
+    portalCooldown: 0, flareCooldown: 0,
     explored: new Set(), particles: [], floaters: [], hintPath: null, hintTimer: 0,
     banner: null, bannerTimer: 0, shake: 0, flash: null, flashTimer: 0,
     state: 'playing', result: null, invuln: 0, dashing: false, clickPath: [],
@@ -30,9 +44,19 @@ export function createRun(levelNumber, campaign) {
   placeDoorsAndKeys(run, rand);
   placeScatter(run, rand);
   revealAround(run, start.x, start.y);
-  showBanner(run, 'LEVEL ' + spec.n + ' — ' + run.biome.name.toUpperCase(),
-    spec.doors + ' keys · ' + spec.wardens + ' wardens' +
-    (spec.sentries ? ' · ' + spec.sentries + ' sentries' : '') + ' · reach the EXIT');
+  const enemyText = spec.wardens + ' wardens' +
+    (spec.sentries ? ' · ' + spec.sentries + ' sentries' : '') +
+    (spec.wraiths ? ' · ' + spec.wraiths + ' wraiths' : '');
+  if (spec.boss) {
+    showBanner(run, 'BOSS GATE ' + run.displayLevel + ' — ' + run.biome.name.toUpperCase(),
+      enemyText + ' · Gatekeeper HP ' + spec.bossHp + ' · F = lantern flare');
+  } else if (mode !== 'campaign') {
+    showBanner(run, run.modeLabel + ' ' + run.displayLevel + ' — ' + run.biome.name.toUpperCase(),
+      enemyText + (spec.portals ? ' · portal pair active' : '') + ' · reach the EXIT');
+  } else {
+    showBanner(run, 'LEVEL ' + spec.n + ' / 72 — ' + run.biome.name.toUpperCase(),
+      spec.doors + ' keys · ' + enemyText + ' · reach the EXIT');
+  }
   return run;
 }
 
@@ -133,6 +157,43 @@ function placeScatter(run, rand) {
       alert: false, seesPlayer: false,
     };
   });
+  // Portal pair: two linked rings placed far apart. Stepping into one throws
+  // the lantern-bearer out of the other, with a short cooldown either way.
+  if (run.spec.portals) {
+    const pair = take(2, 8);
+    if (pair.length === 2) {
+      run.portals = pair.map((c, i) => ({ ...c, id: i, phase: rand() * 6.28 }));
+    }
+  }
+  // One named relic hides in every fourth campaign maze: 18 in total.
+  const RELIC_NAMES = ['Heart Charm', 'Bomb Satchel', 'Flare Crown', 'Hourglass',
+    'Gilded Compass', 'Warden Bell'];
+  run.relics = take(run.spec.relic, 7).map((c) => ({
+    ...c, taken: false, phase: rand() * 6.28,
+    name: RELIC_NAMES[(run.spec.n / 4 - 1) % RELIC_NAMES.length],
+    kind: (run.spec.n / 4 - 1) % RELIC_NAMES.length,
+  }));
+  // Wraiths ignore walls while phased, then solidify near the player.
+  run.wraiths = take(run.spec.wraiths, 11).map((c, i) => ({
+    x: c.x, y: c.y, px: c.x, py: c.y, phase: rand() * 6.28,
+    cycle: 1.2 + i * 0.7, solid: false, alert: false,
+  }));
+  // The Gatekeeper seals the exit on every sixth maze. It guards the last
+  // corridors and must be driven off with lantern flares before EXIT opens.
+  if (run.spec.boss) {
+    const nearExit = free
+      .filter((c) => !used.has(cellKey(c.x, c.y)))
+      .map((c) => ({ ...c, exitDist: Math.abs(c.x - run.exit.x) + Math.abs(c.y - run.exit.y) }))
+      .filter((c) => c.exitDist >= 2 && c.exitDist <= 5)
+      .sort((a, b) => a.exitDist - b.exitDist);
+    const post = nearExit[0] || take(1, 12)[0] || { x: run.exit.x, y: run.exit.y };
+    run.boss = {
+      x: post.x, y: post.y, px: post.x, py: post.y, tx: post.x, ty: post.y,
+      moving: false, hp: run.spec.bossHp, maxHp: run.spec.bossHp,
+      timer: 0.8, stun: 0, phase: rand() * 6.28, alert: false,
+    };
+    used.add(cellKey(post.x, post.y));
+  }
 }
 
 // How many open cells run in one direction before a wall, door or rubble.
@@ -268,6 +329,51 @@ export function useHint(run) {
   addScore(run, SCORE.hint, p.x, p.y, 'Compass ' + SCORE.hint);
 }
 
+// Lantern flare (F): the boss weapon. Near a Gatekeeper it burns one HP and
+// stuns it; elsewhere it freezes every enemy family around the player.
+export function useFlare(run) {
+  const p = run.player;
+  if (run.state !== 'playing' || run.flareCooldown > 0) return;
+  if (run.flares <= 0) {
+    showBanner(run, 'NO FLARES LEFT', 'Find a relic or clear the maze another way');
+    return;
+  }
+  run.flares--;
+  run.flareCooldown = 0.8;
+  run.flash = '#ffd166';
+  run.flashTimer = 0.22;
+  run.shake = Math.max(run.shake, 0.18);
+  sfx.flare();
+  burst(run, p.px + 0.5, p.py + 0.5, '#ffd166', 42);
+  burst(run, p.px + 0.5, p.py + 0.5, '#fff6d8', 24);
+  const boss = run.boss;
+  if (boss && boss.hp > 0 && Math.hypot(boss.px - p.px, boss.py - p.py) <= 3.6) {
+    boss.hp--;
+    boss.stun = 2.4;
+    boss.alert = true;
+    addScore(run, SCORE.flareBoss, boss.x, boss.y, 'Gatekeeper burned +' + SCORE.flareBoss);
+    if (boss.hp <= 0) {
+      run.bossDefeated = true;
+      run.flares += 2;
+      addScore(run, SCORE.bossDown, boss.x, boss.y, 'BOSS DOWN +' + SCORE.bossDown);
+      burst(run, boss.px + 0.5, boss.py + 0.5, '#ffd166', 70);
+      burst(run, boss.px + 0.5, boss.py + 0.5, run.biome.accent, 50);
+      sfx.boss();
+      showBanner(run, 'GATEKEEPER DOWN!', 'The EXIT seal is broken — run for the light');
+    } else {
+      showBanner(run, 'GATEKEEPER BURNED — HP ' + boss.hp + ' / ' + boss.maxHp,
+        'It is stunned. Reposition, then flare again with F');
+    }
+    return;
+  }
+  let frozen = 0;
+  for (const w of run.wardens) if (Math.hypot(w.px - p.px, w.py - p.py) <= 3.2) { w.timer = Math.max(w.timer, 2.2); frozen++; }
+  for (const s of run.sentries) if (Math.hypot(s.px - p.px, s.py - p.py) <= 3.2) { s.cooldown = Math.max(s.cooldown, 2.4); frozen++; }
+  for (const w of run.wraiths) if (Math.hypot(w.px - p.px, w.py - p.py) <= 3.2) { w.cycle = Math.max(w.cycle, 2.6); w.solid = false; frozen++; }
+  showBanner(run, frozen ? 'FLARE — ' + frozen + ' ENEMIES FROZEN' : 'FLARE LIT',
+    run.flares + ' flares left · boss gates need F at close range');
+}
+
 function hurt(run, cause) {
   if (run.invuln > 0 || run.state !== 'playing') return;
   run.hearts--;
@@ -278,14 +384,22 @@ function hurt(run, cause) {
   if (cause === 'trap') { sfx.trap(); addScore(run, SCORE.trapHit, run.player.x, run.player.y, 'Spikes ' + SCORE.trapHit); }
   if (cause === 'warden') { sfx.warden(); addScore(run, SCORE.wardenHit, run.player.x, run.player.y, 'Caught ' + SCORE.wardenHit); }
   if (cause === 'sentry') { sfx.sentry(); addScore(run, SCORE.sentryHit, run.player.x, run.player.y, 'Bolt hit ' + SCORE.sentryHit); }
+  if (cause === 'wraith') { sfx.wraith(); addScore(run, SCORE.wraithHit, run.player.x, run.player.y, 'Wraith touch ' + SCORE.wraithHit); }
+  if (cause === 'boss') { sfx.boss(); addScore(run, SCORE.bossHit, run.player.x, run.player.y, 'Gatekeeper ' + SCORE.bossHit); }
   burst(run, run.player.px + 0.5, run.player.py + 0.5, '#ff5577', 26);
   burst(run, run.player.px + 0.5, run.player.py + 0.5, '#ffd166', 12);
   if (run.hearts <= 0) endRun(run, false,
     cause === 'warden' ? 'The wardens caught you'
-      : cause === 'sentry' ? 'A sentry bolt put your lantern out' : 'The spikes finished you');
+      : cause === 'sentry' ? 'A sentry bolt put your lantern out'
+      : cause === 'wraith' ? 'A wraith stole the lantern light'
+      : cause === 'boss' ? 'The Gatekeeper sealed the maze'
+      : 'The spikes finished you');
   else showBanner(run,
     cause === 'warden' ? 'CAUGHT BY A WARDEN!'
-      : cause === 'sentry' ? 'SENTRY BOLT HIT!' : 'SPIKE TRAP!',
+      : cause === 'sentry' ? 'SENTRY BOLT HIT!'
+      : cause === 'wraith' ? 'WRAITH TOUCH!'
+      : cause === 'boss' ? 'GATEKEEPER STRIKE!'
+      : 'SPIKE TRAP!',
     run.hearts + (run.hearts === 1 ? ' heart' : ' hearts') + ' left — wrong turns cost dearly');
 }
 
@@ -304,6 +418,8 @@ function endRun(run, won, reason) {
     stars: won ? starsFor(run.timeUsed, run.spec.parTime, run.hearts) : 0,
     timeUsed: Math.round(run.timeUsed), timeBonus, heartBonus,
     clearBonus: won ? SCORE.levelClear : 0,
+    bossDown: !!run.spec.boss && run.bossDefeated,
+    relicsGot: run.relicsGot,
   };
 }
 
@@ -326,6 +442,41 @@ function onArrive(run) {
       showBanner(run, key.color.name.toUpperCase() + ' KEY FOUND', 'Take it to the ' + key.color.name + ' door');
     }
   }
+  for (const relic of run.relics) {
+    if (!relic.taken && relic.x === p.x && relic.y === p.y) {
+      relic.taken = true;
+      run.relicsGot++;
+      sfx.relic();
+      burst(run, p.x + 0.5, p.y + 0.5, '#ffd166', 34);
+      addScore(run, SCORE.relic, p.x, p.y, relic.name + ' +' + SCORE.relic);
+      if (relic.kind === 0) { run.maxHearts = Math.min(5, run.maxHearts + 1); run.hearts = run.maxHearts; }
+      if (relic.kind === 1) run.bombs += 2;
+      if (relic.kind === 2) run.flares += 3;
+      if (relic.kind === 3) run.timeLeft += 25;
+      if (relic.kind === 4) { run.hintPath = run.solution; run.hintTimer = 5; }
+      if (relic.kind === 5) { run.invuln = Math.max(run.invuln, 5); run.flares += 1; }
+      showBanner(run, 'RELIC FOUND — ' + relic.name.toUpperCase(),
+        run.relicsGot + ' relic this maze · 18 hidden across the campaign');
+    }
+  }
+  if (run.portalCooldown <= 0) {
+    const portal = run.portals.find((q) => q.x === p.x && q.y === p.y);
+    if (portal) {
+      const other = run.portals.find((q) => q.id !== portal.id);
+      if (other) {
+        burst(run, p.x + 0.5, p.y + 0.5, '#b388ff', 30);
+        p.x = other.x; p.y = other.y; p.px = other.x; p.py = other.y;
+        p.tx = other.x; p.ty = other.y; p.moving = false; run.clickPath = [];
+        run.portalCooldown = 2.5;
+        revealAround(run, p.x, p.y);
+        sfx.portal();
+        burst(run, p.x + 0.5, p.y + 0.5, '#4dffd2', 34);
+        addScore(run, SCORE.portal, p.x, p.y, 'Portal +' + SCORE.portal);
+        showBanner(run, 'PORTAL!', 'The maze folds — check the minimap');
+        return;
+      }
+    }
+  }
   for (const trap of run.traps) {
     if (trap.armed && trap.x === p.x && trap.y === p.y) {
       trap.armed = false;
@@ -334,7 +485,13 @@ function onArrive(run) {
     }
   }
   if (p.x === run.exit.x && p.y === run.exit.y && run.state === 'playing') {
-    endRun(run, true, 'You found the way out');
+    if (run.spec.boss && !run.bossDefeated) {
+      sfx.boss();
+      showBanner(run, 'EXIT SEALED BY THE GATEKEEPER',
+        'Burn it down with F flares — HP ' + (run.boss ? run.boss.hp : 0) + ' remaining');
+    } else {
+      endRun(run, true, run.spec.boss ? 'Boss down — you found the way out' : 'You found the way out');
+    }
   }
 }
 
@@ -456,6 +613,66 @@ function updateSentries(run, dt) {
   run.bolts = run.bolts.filter((bolt) => bolt.life > 0);
 }
 
+// Wraiths drift through walls while translucent, then solidify. The ring and
+// colour change telegraph the dangerous phase; dashing past a ghost is safe.
+function updateWraiths(run, dt) {
+  const p = run.player;
+  for (const w of run.wraiths) {
+    w.cycle -= dt;
+    if (w.cycle <= 0) w.cycle = 5.2;
+    w.solid = w.cycle < 2.4;
+    const dx = p.px - w.px, dy = p.py - w.py;
+    const rawDist = Math.hypot(dx, dy);
+    const dist = rawDist || 1;
+    w.alert = rawDist < 5;
+    const speed = w.solid ? 1.05 : 1.65;
+    if (rawDist > 0.35) {
+      w.px += (dx / dist) * speed * dt;
+      w.py += (dy / dist) * speed * dt;
+      w.x = Math.round(w.px); w.y = Math.round(w.py);
+    }
+    if (w.solid && rawDist < 0.48) {
+      if (!run.wraithWarned) run.wraithWarned = true;
+      hurt(run, 'wraith');
+      w.cycle = 4.6;
+      w.solid = false;
+    }
+  }
+}
+
+// The Gatekeeper hunts through real corridors, slower than the player but
+// relentless near the exit. Flares stun it; contact is the costliest hit.
+function updateBoss(run, dt) {
+  const boss = run.boss;
+  if (!boss || boss.hp <= 0) return;
+  const p = run.player;
+  boss.stun = Math.max(0, boss.stun - dt);
+  boss.alert = Math.hypot(boss.px - p.px, boss.py - p.py) < 7;
+  if (boss.stun <= 0) {
+    moveActor(boss, dt, 2.35);
+    if (!boss.moving) {
+      boss.timer -= dt;
+      if (boss.timer <= 0) {
+        boss.timer = 0.5;
+        const blocked = blockedSet(run);
+        const path = findPath(run.maze, boss.x, boss.y, p.x, p.y,
+          (x, y) => blocked.has(cellKey(x, y)));
+        if (path && path.length) {
+          boss.tx = path[0].x; boss.ty = path[0].y; boss.moving = true;
+        }
+      }
+    }
+  }
+  if (Math.hypot(boss.px - p.px, boss.py - p.py) < 0.52) {
+    hurt(run, 'boss');
+    if (run.state === 'playing') {
+      p.x = run.start.x; p.y = run.start.y; p.px = p.x; p.py = p.y;
+      p.tx = p.x; p.ty = p.y; p.moving = false; run.clickPath = [];
+      revealAround(run, p.x, p.y);
+    }
+  }
+}
+
 export function updateRun(run, dt, input) {
   run.shake = Math.max(0, run.shake - dt);
   run.flashTimer = Math.max(0, run.flashTimer - dt);
@@ -463,6 +680,8 @@ export function updateRun(run, dt, input) {
   run.hintTimer = Math.max(0, run.hintTimer - dt);
   if (run.hintTimer === 0) run.hintPath = null;
   run.invuln = Math.max(0, run.invuln - dt);
+  run.portalCooldown = Math.max(0, run.portalCooldown - dt);
+  run.flareCooldown = Math.max(0, run.flareCooldown - dt);
   for (const pt of run.particles) {
     pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 2.4 * dt; pt.life -= dt;
   }
@@ -498,6 +717,8 @@ export function updateRun(run, dt, input) {
   if (moveActor(p, dt, run.dashing ? 9.5 : 5.6)) onArrive(run);
   updateWardens(run, dt);
   updateSentries(run, dt);
+  updateWraiths(run, dt);
+  updateBoss(run, dt);
 }
 
 // Mouse: click a corridor cell and the lantern-bearer pathfinds there.

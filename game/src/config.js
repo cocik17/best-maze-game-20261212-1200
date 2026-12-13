@@ -1,8 +1,12 @@
-// config.js — campaign shape: 36 levels across 6 biomes, palettes, tuning.
+// config.js — v3 shape: 72 campaign mazes, 12 biomes, four playable modes.
 export const VIEW_W = 1280;
 export const VIEW_H = 800;
-export const TOTAL_LEVELS = 36;
+export const TOTAL_LEVELS = 72;
 export const LEVELS_PER_BIOME = 6;
+export const TOTAL_BIOMES = 12;
+export const TIME_TRIALS = 12;
+export const DAILY_MAZES = 365;
+export const TOTAL_RELICS = 18;
 
 export const BIOMES = [
   { name: 'Ember Caves',      wall: '#4a2418', wallTop: '#8a4a26', floor: '#1c110b', floorAlt: '#241610',
@@ -17,6 +21,18 @@ export const BIOMES = [
     glow: '#d9b8ff', accent: '#a86bff', fog: 'rgba(8,3,18,0.64)',   mote: '#ecd9ff' },
   { name: 'Crystal Deep',     wall: '#0f3d3a', wallTop: '#1f8a80', floor: '#071c1a', floorAlt: '#0a2622',
     glow: '#9effe8', accent: '#2ee6c8', fog: 'rgba(2,14,12,0.62)',  mote: '#c8fff2' },
+  { name: 'Ashen Library',    wall: '#3d3428', wallTop: '#8a7550', floor: '#17130e', floorAlt: '#1e1912',
+    glow: '#ffe6b0', accent: '#d9a441', fog: 'rgba(10,8,4,0.64)',   mote: '#fff0c8' },
+  { name: 'Coral Catacombs',  wall: '#4d2030', wallTop: '#b84a68', floor: '#1c0d14', floorAlt: '#241119',
+    glow: '#ffb3c8', accent: '#ff6b9a', fog: 'rgba(12,4,8,0.63)',   mote: '#ffd6e2' },
+  { name: 'Storm Foundry',    wall: '#26324d', wallTop: '#5f7fb8', floor: '#0d1320', floorAlt: '#121a2a',
+    glow: '#b8d4ff', accent: '#6ba8ff', fog: 'rgba(5,8,16,0.64)',   mote: '#dceaff' },
+  { name: 'Moon Conservatory',wall: '#24402e', wallTop: '#5f9a6b', floor: '#0e1a12', floorAlt: '#132218',
+    glow: '#d8ffc8', accent: '#8fe388', fog: 'rgba(5,12,7,0.62)',   mote: '#eaffdc' },
+  { name: 'Obsidian Court',   wall: '#2b2138', wallTop: '#6b548f', floor: '#120d1a', floorAlt: '#181222',
+    glow: '#e0c8ff', accent: '#b388ff', fog: 'rgba(8,5,14,0.66)',   mote: '#f0e2ff' },
+  { name: 'Aurora Crown',     wall: '#173d3d', wallTop: '#3fa8a0', floor: '#081a1c', floorAlt: '#0d2426',
+    glow: '#b8fff2', accent: '#4dffd2', fog: 'rgba(3,12,13,0.62)',  mote: '#dcfff8' },
 ];
 
 export const KEY_COLORS = [
@@ -24,34 +40,45 @@ export const KEY_COLORS = [
   { id: 'amber',   name: 'Amber',   hex: '#ffb020' },
   { id: 'sapphire',name: 'Sapphire',hex: '#3fa9ff' },
   { id: 'violet',  name: 'Violet',  hex: '#b06bff' },
+  { id: 'emerald', name: 'Emerald', hex: '#2ee66b' },
 ];
 
-// Level n (1..36): maze grows, then wardens/traps/doors stack up inside each biome.
+// Level n (1..72): twelve biomes, three enemy families, a Gatekeeper boss
+// sealing every sixth maze, portal pairs from level 13 and 18 hidden relics.
 export function levelSpec(n) {
-  const biome = Math.floor((n - 1) / LEVELS_PER_BIOME);
-  const step = (n - 1) % LEVELS_PER_BIOME;              // 0..5 inside the biome
-  const cols = 13 + biome * 2 + (step >= 3 ? 2 : 0);    // 13 .. 25
-  const rows = 9 + biome + (step >= 4 ? 2 : 0);         // 9 .. 16
+  const level = Math.max(1, Math.min(TOTAL_LEVELS, n));
+  const biome = Math.floor((level - 1) / LEVELS_PER_BIOME);
+  const step = (level - 1) % LEVELS_PER_BIOME;
+  const cols = Math.min(29, 13 + biome + (step >= 3 ? 2 : 0) + Math.floor(biome / 3));
+  const rows = Math.min(18, 9 + Math.floor(biome * 0.75) + (step >= 4 ? 2 : 0));
+  const boss = level % 6 === 0;
   return {
-    n, biome, step, cols, rows,
-    doors: Math.min(1 + Math.floor((n - 1) / 6), 4),    // 1 colored key+door, up to 4
-    wardens: Math.min(Math.floor(n / 4), 5),            // hooded chasers, purple
-    // Crimson sentries join from level 7: straight-line patrols that watch a
-    // corridor and fire a bolt down it when the lantern crosses their gaze.
-    sentries: n < 7 ? 0 : Math.min(1 + Math.floor((n - 7) / 6), 4),
-    traps: 2 + Math.floor(n / 3),                       // spike traps
-    gems: 6 + Math.floor(n / 2),
-    bombs: 1 + Math.floor(n / 12),
-    loops: 3 + Math.floor(n / 4),                       // extra openings: route choices
-    cracked: Math.floor(n / 5),                         // bombable cracked walls
-    timeLimit: Math.round(55 + cols * rows * 0.55),     // seconds on the clock
-    parTime: Math.round(30 + cols * rows * 0.30),       // 3-star pace
+    n: level, biome, step, cols, rows, boss,
+    bossHp: boss ? 3 + Math.floor(biome / 3) : 0,       // 12 bosses, HP 3..6
+    doors: Math.min(1 + Math.floor((level - 1) / 12), 5),
+    wardens: Math.min(Math.floor(level / 5), 7),
+    sentries: level < 7 ? 0 : Math.min(1 + Math.floor((level - 7) / 9), 5),
+    // Pale wraiths join at level 19. They phase through walls, materialise
+    // with a warning ring, and only hurt while solid.
+    wraiths: level < 19 ? 0 : Math.min(1 + Math.floor((level - 19) / 12), 4),
+    portals: level >= 13 ? 1 : 0,
+    relic: level % 4 === 0 ? 1 : 0,                     // levels 4,8,...,72
+    traps: Math.min(16, 2 + Math.floor(level / 4)),
+    gems: Math.min(28, 6 + Math.floor(level / 3)),
+    bombs: 1 + Math.floor(level / 18),
+    flares: boss ? 5 : 3,
+    loops: Math.min(18, 3 + Math.floor(level / 5)),
+    cracked: Math.min(8, Math.floor(level / 7)),
+    timeLimit: Math.round(60 + cols * rows * 0.58),
+    parTime: Math.round(32 + cols * rows * 0.31),
   };
 }
 
 export const SCORE = {
   gem: 100, key: 250, door: 300, trapHit: -150, wardenHit: -300, sentryHit: -250,
-  hint: -150, bombWall: 200, levelClear: 1000, secondLeft: 15, heartLeft: 250,
+  wraithHit: -350, bossHit: -500, flareBoss: 600, bossDown: 2500, relic: 750,
+  portal: 150, hint: -150, bombWall: 200, levelClear: 1000,
+  secondLeft: 15, heartLeft: 250,
 };
 
 export function starsFor(timeUsed, parTime, heartsLeft) {

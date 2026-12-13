@@ -1,4 +1,4 @@
-// main.ts — packaging step for the v2 entry (wardens + sentries): mirror the
+// main.ts — packaging step for the v3 entry (72 mazes, bosses, four modes): mirror the
 // playable game and its four screenshots into the output folder, then let the
 // kit library describe them in dossier.json. MAKEFUN_OUTPUT_DIR lets the same
 // script run locally where /output does not exist.
@@ -24,5 +24,5 @@ const dossier = buildDossier(outDir, {
   game_max_bytes: 50331648,
 });
 writeFileSync(join(outDir, 'dossier.json'), dossier);
-console.log('Lantern Labyrinth v2 packaged: game + 4 screenshots in place, ' +
+console.log('Lantern Labyrinth v3 packaged: 72-maze game + 4 screenshots in place, ' +
   'dossier.json is ' + dossier.length + ' bytes');
